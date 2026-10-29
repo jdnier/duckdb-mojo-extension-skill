@@ -34,9 +34,10 @@ callback. The skill sets it up in five parts:
    return type, and a Mojo exec callback.
 4. **Exec callback.** DuckDB calls it once per chunk of up to 2048 rows. It gets a view
    of each argument (data, validity mask, selection vector, row count), passes those to
-   a *kernel*, and writes results and NULLs into DuckDB's result vector. Arguments
-   arrive FLAT, CONSTANT or DICTIONARY, and the kernel honors all three. FSST-compressed
-   vectors are flattened first.
+   a *kernel* (the computation itself, kept apart from this plumbing; see
+   [What "kernel" means here](docs/kernels.md)), and writes results and NULLs into
+   DuckDB's result vector. Arguments arrive FLAT, CONSTANT or DICTIONARY, and the
+   kernel honors all three. FSST-compressed vectors are flattened first.
 5. **Build.** `mojo build --emit shared-lib`, then DuckDB's 512-byte metadata footer:
    the ABI, the exact DuckDB version and the platform.
 
