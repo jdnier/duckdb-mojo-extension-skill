@@ -1,0 +1,16 @@
+[workspace]
+name = "duckdb-mojo-extension-skill"
+channels = ["conda-forge"]
+platforms = ["osx-arm64"]
+version = "0.1.0"
+
+[tasks]
+# Scaffolds an extension in a temporary directory, as SKILL.md describes, and runs its
+# checks; that project installs its own environment (Mojo, DuckDB) on first use.
+test = "pytest -q tests"
+lint = "ruff check . && ruff format --check ."
+
+[dependencies]
+python = ">=3.14"
+pytest = ">=9.1.1,<10"
+ruff = ">=0.16.6,<0.17"
