@@ -6,7 +6,7 @@ description: Build a native DuckDB 2.x extension written entirely in Mojo (no C 
 # Native DuckDB extensions in Mojo
 
 A DuckDB 2.x extension is a shared library that exports `<name>_init_c_api_v2`.
-DuckDB hands that entry point a table of ~620 C function pointers; every DuckDB
+DuckDB hands that entry point a table of ~640 C function pointers; every DuckDB
 call the extension makes goes through an entry of the table at a fixed byte offset.
 Mojo can do all of this itself: call C function pointers, export a C entry point,
 and give DuckDB a pointer to a Mojo callback. This skill packages a working setup,
@@ -16,16 +16,13 @@ Load Modular's **mojo-syntax** skill before writing any Mojo: models write outda
 Mojo from memory, and it corrects that. If it is not installed, tell the user (it is
 at https://mojolang.org/docs/tools/skills/). Until it is, write new Mojo by following
 this skill's template and compile after every change. mojo-syntax targets the newest
-Mojo; this skill is pinned to Mojo 1.2. Where the two disagree, the template and
-`references/ffi-rules.md` win: they compile and pass their tests on 1.2. One
-disagreement matters most. mojo-syntax's style guide says to question every
-`MutAnyOrigin` and avoid `ImmutAnyOrigin`; at the C boundary the AnyOrigin is
-required ("The three rules" below), so never narrow it there.
+Mojo; this skill is pinned to Mojo 1.3. Where the two disagree, the template and
+`references/ffi-rules.md` win: they compile and pass their tests on 1.3.
 
 ## What is verified and what is not
 
-Verified end to end (built, loaded, tested) on Mojo 1.2.0, `duckdb==2.0.0`, macOS
-arm64, last on 2026-10-29:
+Verified end to end (built, loaded, tested) on Mojo 1.3.0, `duckdb==2.0.1`, macOS
+arm64, last on 2026-12-26:
 
 | capability | status |
 |---|---|
@@ -45,11 +42,12 @@ raising.
 
 ## Prerequisites
 
-A pixi (or similar) environment with Mojo 1.2+, Python, pytest, and a **pinned**
+A pixi (or similar) environment with Mojo 1.3, Python, pytest, and a **pinned**
 DuckDB 2.x build. Pin an exact version, for two reasons: the extension's offsets are
 only valid for the headers of the DuckDB that loads it, and DuckDB 2.0's V2 C API has
 no stable surface yet, so DuckDB itself loads a V2 extension only into the exact
-version it was built for.
+version it was built for. Pin Mojo to one minor version too: a new minor version can
+rename or remove standard-library names the template uses.
 
 A complete `pixi.toml` for a new project (add the tasks from "Sanitizers"):
 
@@ -60,17 +58,18 @@ channels = ["https://conda.modular.com/max", "conda-forge"]
 platforms = ["osx-arm64"]   # the only platform verified so far
 
 [dependencies]
-mojo = ">=1.2.0,<2"
+mojo = ">=1.3.0,<1.4"   # bump deliberately: rerun every test, fix new warnings
 python = ">=3.12"
 pytest = "*"
 compiler-rt = ">=23.1.4,<24"   # sanitizer runtimes (macOS); see "Sanitizers"
 
 [pypi-dependencies]
-duckdb = "==2.0.0"   # bump deliberately: refetch headers, regenerate, rebuild, retest
+duckdb = "==2.0.1"   # bump deliberately: refetch headers, regenerate, rebuild, retest
 ```
 
-Everything below runs inside that environment (`pixi run ...`). DuckDB 1.x has a
-different (v1) extension API; this skill does not apply to it.
+Everything below runs inside that environment (`pixi run ...`). DuckDB also has an
+older extension API, v1, which this skill does not cover; "Rebuilding for each DuckDB
+release" says when it is the better choice.
 
 ## Workflow
 
@@ -84,7 +83,9 @@ pixi run sh <skill-dir>/scripts/scaffold.sh . <name>
 
 `<name>` is lowercase `[a-z][a-z0-9_]*`; it becomes the entry point
 `<name>_init_c_api_v2`, the output `build/<name>.duckdb_extension`, and the unique
-name of the process-wide API slot. The script refuses to overwrite files. It creates:
+name of the process-wide API slot. It cannot be the name of a template module (`api`,
+`vectors`, `word_count`, `capi_v2`). The script refuses to overwrite files, and writes
+nothing if a download fails, so it can be rerun. It creates:
 
 - `duckdb_ext/api.mojo`: C types, the `Api` struct (one wrapper method per DuckDB
   call), `init_api`, `register_scalar`. Reusable as is.
@@ -129,13 +130,15 @@ compile after each change. The pattern, copied from `word_count.mojo`:
    flat, NULLs read through a selection vector, an all-zero selection (constant),
    more than 64 rows (validity words), and for strings both inline (up to 12 bytes)
    and pointer form (13 and up). For fixed-width input, build the values in a
-   `List` and pass `imm(values.unsafe_ptr()).unsafe_bitcast[UInt8]()` as `data`.
+   `List` and pass `values.unsafe_ptr().unsafe_bitcast[UInt8]()` as `data`.
    Run red.
 2. **Kernel** in its own module: takes the view parts (`data`, `validity`, `sel`,
    `count`) and output pointers (results, result validity). For row `i`, read
    element `row_index(sel, i)`; the row is NULL if that element's validity bit is
    clear. Write result validity a whole 64-bit word at a time (see
-   `word_count_vector`) so the mask never needs clearing. Run green.
+   `word_count_vector`) so the mask never needs clearing. Pointer arguments are
+   `ImmPointer[T, _]` or `MutPointer[T, _]`, nullable ones `Optional[ImmPointer[T, _]]`.
+   Run green.
 3. **DuckDB-level tests** in `python/tests/test_<name>.py`, before the callback
    exists: the registered signature, literals (including edge values), NULL,
    constant over many rows, a dictionary-encoded parquet column with a NULL in the
@@ -181,14 +184,37 @@ types are plain arrays; VARCHAR is 16-byte entries).
 - Build: `scripts/build_ext.sh <name> <source.mojo>`. It runs `mojo build --emit
   shared-lib` and appends the 512-byte footer: ABI `C_STRUCT_UNSTABLE`, the exact
   DuckDB version (`v2.0.0`; a dev build's source id), and the platform string, all
-  read from the installed duckdb. The result loads only into that DuckDB release:
-  rebuild for every DuckDB bump, including patch releases.
+  read from the installed duckdb. The result loads only into that DuckDB release (see
+  "Rebuilding for each DuckDB release").
 - Load: `duckdb.connect(config={'allow_unsigned_extensions': 'true'})` then
   `LOAD 'build/<name>.duckdb_extension'`. The extension is unsigned.
 - The library links the Mojo runtime (`libKGENCompilerRTShared`,
   `libAsyncRTMojoBindings`) through an absolute rpath into the build environment.
   It works on the build machine; sharing it needs a plan for those libraries and a
   build per platform.
+
+## Rebuilding for each DuckDB release
+
+A V2 extension loads only into the exact DuckDB release it was built for, patch releases
+included. DuckDB enforces this because the V2 API is not stable yet, and the reason is
+real: 2.0.1 added 21 entries at the start of the function table, which moved every offset
+after them. To move to a new release: bump the `duckdb` pin, then
+
+```sh
+pixi run sh <skill-dir>/scripts/fetch_duckdb_headers.sh duckdb_ext/capi
+pixi run python scripts/gen_capi_v2.py --capi-dir duckdb_ext/capi --used duckdb_ext/capi_used.txt > duckdb_ext/capi_v2.mojo
+pixi run check
+```
+
+DuckDB says it will mark the V2 API stable after testing it in the field; no date is
+given. Until then the way to avoid rebuilds is DuckDB's older **v1 C API**, which is
+stable. A probe extension (`BIGINT -> BIGINT`, built once in Mojo against v1.2.0 of that
+API with a `C_STRUCT` footer) loaded unchanged into DuckDB
+1.2.2, 1.4.5, 1.5.6, 2.0.0, 2.0.1 and a 2.1 development build, and gave right answers
+over a million rows in each. Consider v1 when an extension must outlive DuckDB upgrades
+or be shared. This skill has no template for it: the entry point (`<name>_init_c_api`),
+function table and calls all differ, and NULLs, strings and vector shapes were not
+probed.
 
 ## Sanitizers
 
@@ -224,7 +250,7 @@ What ASan can see in DuckDB's memory (measured on DuckDB 2.0.0):
 | past `count` but within capacity (any chunk shorter than 2048 rows) | no |
 | past the end of a pointer-form string (13 bytes and up) | no: DuckDB's string heap is carved from large blocks. The Mojo kernel tests catch it, where each string is an exact-size buffer |
 | past a CONSTANT vector's `sel` | no: it points at DuckDB's static `ConstantVector::ZERO_VECTOR` |
-| a pointer handed to C with an untracked origin (the stack-slot bug) | not as use-after-scope; DuckDB reads it, uninstrumented. It shows up downstream: `LOAD` fails |
+| a pointer to a local handed to C with an untracked origin (the stack-slot bug) | no: DuckDB reads it, uninstrumented, and the extension may still pass every test. `tests/test_c_pointers.mojo` catches it |
 
 TSan sees a race only when DuckDB really runs the callback on two threads: scan a
 stored table of a million rows (a row group per task). A query computed straight over
@@ -275,22 +301,34 @@ callback handed to DuckDB uses such a type, and callbacks are module-level
 
 **2. Process-wide state lives in a named `_Global` slot.** DuckDB passes the API table
 to the entry point at LOAD and frees it when LOAD returns; the exec callbacks run later
-on worker threads and need its addresses. Mojo 1.2 has no module-level `var`, so
+on worker threads and need its addresses. Mojo 1.3 has no module-level `var`, so
 `init_api` copies the addresses into `std.ffi._Global[name, init]`, a slot the Mojo
 runtime owns and finds by name. Name it uniquely per extension (the template uses
 `<name>.duckdb_api_v2`): the slot belongs to the process, and two extensions loaded
 together would otherwise share it. Write it once at LOAD; afterwards the callbacks only
 read it, concurrently. `_Global` is private stdlib API and could change in a release.
 
-**3. Pointers handed to C carry an AnyOrigin (`to_c(x)` in api.mojo).** An origin tells
-the compiler which variable a pointer points into, and so how long that variable must
-live. With an untracked origin the compiler may end a local's life at its last
-tracked use, before the C call reads it, and reuse its stack slot. DuckDB then reads
-whatever the slot holds by then, which doesn't crash but gives wrong data, for example
-a function registered under another string's name. `MutAnyOrigin` / `ImmutAnyOrigin`
-say the pointer may refer to anything, which keeps every local alive across the call.
-Struct fields cannot be AnyOrigin, so stored pointers are untracked and converted when
-passed on. Do not narrow these origins, whatever general style advice says.
+**3. A pointer to a local names the local's origin.** An origin tells the compiler which
+variable a pointer points into, and so how long that variable must live. Write the
+pointer as `Pointer(to=x)` and put `origin_of(x)` in the C function type:
+
+```mojo
+var f = Handle()
+as_fn[def(Handle, OutHandle[origin_of(f)], ErrSlot) abi("C") thin -> Code](self.get_factory)(
+    context, Pointer(to=f), None
+)
+```
+
+That keeps `f` alive until the call returns, and the compiler rejects a pointer to any
+other local. With an untracked origin (`MutUnsafeUntrackedOrigin`) it may end the
+local's life before the C call reads it and reuse its stack slot. DuckDB then reads
+whatever the slot holds, which need not crash but gives wrong data, for example a
+function registered under another string's name. Untracked origins are right only for
+memory DuckDB owns: handles, vector data, its error slot. An origin covers the call and
+no longer: if DuckDB keeps a pointer after the call returns, keep the value alive
+yourself. Do not reach for `MutAnyOrigin`: it also keeps locals alive, but turns off
+these checks, and Modular plans to remove it. `tests/test_c_pointers.mojo` guards this
+rule; rerun it after every Mojo upgrade.
 
 ## Other rules that prevent crashes
 
@@ -309,8 +347,9 @@ passed on. Do not narrow these origins, whatever general style advice says.
 
 ## Performance notes
 
-Measured on a SimHash extension (Apple M1 Max): through DuckDB the extension
-cost 43 ns per row against 41 ns for the kernel alone, so the boundary is close to
+Measured on a SimHash extension (Apple M1 Max, one thread, a million stored rows, Mojo
+1.3, DuckDB 2.0.1): a query over two-character strings took 6 ns per row, hashing
+included, and 15 ns over strings of about 13 characters. So the boundary is close to
 free and the kernel decides speed. What mattered, in order: no heap allocation per
 row (a per-string `List` cost more than all the arithmetic), compile-time parameters
 so small loops unroll, SIMD where the operation has a native vector instruction.
@@ -327,13 +366,13 @@ best of several runs.
 | `LOAD`: "the V2 C API has no stable surface yet" | footer ABI is `C_STRUCT`; build with the skill's `build_ext.sh` (`C_STRUCT_UNSTABLE`) |
 | `LOAD`: "built specifically for DuckDB version 'X'" | built against another DuckDB than the one loading it; rebuild (and refetch headers) for this version |
 | `AttributeError: Relations no longer have fetchone()` | DuckDB 2.0 Python: `duckdb.sql(...)` returns a relation; use `.fetchall()` (`con.execute(...).fetchone()` still works) |
-| function registered under a garbage or wrong name | an argument pointer had an untracked origin; use `to_c` / AnyOrigin |
+| function registered under a garbage or wrong name | an argument pointer had an untracked origin; use `Pointer(to=x)` with `origin_of(x)` in the function type |
 | crash inside a DuckDB call | wrong offset (stale `capi_v2.mojo`: rerun the generator; the freshness test catches it) or a C type that does not match the header |
 | right values for flat input, wrong for parquet/joins | kernel ignores `sel`, or reads validity by row instead of through `sel` |
 | NULLs leak into results or valid rows read NULL | result validity not written for every row; write whole words |
 | "global variables are not supported" | module-level `var`; use `_Global` |
 | "cannot implicitly convert ... thin" | missing `thin` in the function type |
-| "value passed ... cannot be converted" in a call through a function value | indirect calls do no origin conversion; cast with `unsafe_origin_cast` |
+| "value passed ... cannot be converted" in a call through a function value | indirect calls do no origin conversion: the function type must name the origin of the local being passed (`origin_of(x)`) |
 | "no matching function" on `[("name", TYPE_ID)]` | a string literal inside a tuple needs `StaticString("name")` |
 | query error "`<name>: duckdb_v2_... failed with code N`" | a wrapped DuckDB call returned an error; `N` is a `DUCKDB_V2_ERROR` value in `capi_v2.mojo` |
 | "vector_get_view failed with code 2001" | an `OTHER` (FSST) vector reached `vector_get_view` unflattened; keep `Api.view`'s flatten |
@@ -345,7 +384,7 @@ best of several runs.
 
 ## Reference files
 
-- `references/ffi-rules.md`: Mojo 1.2 spellings for C interop, the C-to-Mojo type
+- `references/ffi-rules.md`: Mojo 1.3 spellings for C interop, the C-to-Mojo type
   mapping for writing wrappers, and why each rule exists. Read before writing a wrapper.
 - `references/vectors.md`: vector kinds, element layouts per type, validity and
   selection, writing results, and the unverified recipe for VARCHAR results.

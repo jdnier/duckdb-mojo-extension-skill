@@ -25,7 +25,7 @@ a probe before real code builds on it.
 6. **Stop and ask** before falling back to a C shim if a probe cannot be made to work;
    the point of this setup is that no C is needed.
 
-## The probes behind this skill (all passed on DuckDB 2.0.0)
+## The probes behind this skill (passed on DuckDB 2.0.0 unless noted)
 
 | probe | question | observable |
 |---|---|---|
@@ -33,6 +33,8 @@ a probe before real code builds on it.
 | global | can the table address survive between the entry point and later calls? | module `var` rejected; `_Global` read back the value from a second export |
 | callback | can DuckDB call a Mojo `abi("C")` exec callback? | `SELECT probe_answer()` = 42, also over 1M rows on all threads |
 | error reporting | does `report` (`error_info_set_code` + `set_text` by pointer) from a callback surface as a SQL error? | `always_fails(VARCHAR)` raised `InvalidInputException` with the exact text, non-ASCII included, on 1 row and on 100k rows across threads; the connection kept working |
+| origins | does naming a local's own origin in the C function type keep it alive, without AnyOrigin? | two locals passed to an `abi("C")` function at `-O3` (Mojo 1.3): right values with `origin_of(x)`, garbage with an untracked origin; now `tests/test_c_pointers.mojo` |
+| v1 API | does an extension built on DuckDB's stable v1 C API load into several releases? | one `C_STRUCT` build loaded into DuckDB 1.2.2, 1.4.5, 1.5.6, 2.0.0, 2.0.1 and a 2.1 development build. The v1 table also dies when LOAD returns: keeping its address crashed 1.x |
 | FSST inputs | what produces FSST vectors in 2.x, and does the `vector_flatten` path work? | from DuckDB's source: only the older `fsst` compression, on pre-v1.3.0 storage, read with `enable_fsst_vectors`. A probe build that raised on OTHER received them; with the flatten, results matched the oracle (recipe in `vectors.md`) |
 
 ## Candidate probes for unverified areas

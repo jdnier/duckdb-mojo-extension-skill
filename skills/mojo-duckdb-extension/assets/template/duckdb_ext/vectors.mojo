@@ -21,35 +21,36 @@ from duckdb_ext.capi_v2 import BYTES_INLINED_INLINED, BYTES_POINTER_PTR, BYTES_S
 comptime INLINE_CAPACITY = BYTES_SIZE - BYTES_INLINED_INLINED
 
 
-@always_inline
-def row_index(sel: OptionalPointer[UInt32, ImmutAnyOrigin], i: Int) -> Int:
-    if sel:
-        return Int(sel.value().unsafe_offset(i)[])
+@inline(.always)
+def row_index(sel: Optional[ImmPointer[UInt32, _]], i: Int) -> Int:
+    if case .some(indices) = sel:
+        return Int(indices.unsafe_offset(i)[])
     return i
 
 
-@always_inline
-def is_valid(validity: OptionalPointer[UInt64, ImmutAnyOrigin], idx: Int) -> Bool:
-    if not validity:
+@inline(.always)
+def is_valid(validity: Optional[ImmPointer[UInt64, _]], idx: Int) -> Bool:
+    guard case .some(words) = validity else:
         return True
-    var word = validity.value().unsafe_offset(idx // 64)[]
-    return (word >> UInt64(idx % 64)) & 1 == 1
+    return (words.unsafe_offset(idx // 64)[] >> UInt64(idx % 64)) & 1 == 1
 
 
-@always_inline
-def string_at(data: Pointer[UInt8, ImmutAnyOrigin], idx: Int) -> Span[UInt8, ImmutAnyOrigin]:
-    """The bytes of string element `idx`: inline after the length, or behind a pointer."""
+@inline(.always)
+def string_at[o: ImmOrigin, //](data: ImmPointer[UInt8, o], idx: Int) -> Span[UInt8, o]:
+    """The bytes of string element `idx`: inline after the length, or behind a pointer.
+
+    Both forms get the origin of `data`: DuckDB's string heap lives as long as the
+    vector that points into it.
+    """
     var entry = data.unsafe_offset(BYTES_SIZE * idx)
     var length = Int(entry.unsafe_bitcast[UInt32]()[])
-    var start: Pointer[UInt8, ImmutAnyOrigin]
     if length <= INLINE_CAPACITY:
-        start = entry.unsafe_offset(BYTES_INLINED_INLINED)
-    else:
-        start = entry.unsafe_offset(BYTES_POINTER_PTR).unsafe_bitcast[Pointer[UInt8, ImmutAnyOrigin]]()[]
-    return Span(unsafe_ptr=start, length=length)
+        return Span(unsafe_ptr=entry.unsafe_offset(BYTES_INLINED_INLINED), length=length)
+    var heap = entry.unsafe_offset(BYTES_POINTER_PTR).unsafe_bitcast[ImmPointer[UInt8, o]]()[]
+    return Span(unsafe_ptr=heap, length=length)
 
 
-@always_inline
-def value_at[dtype: DType](data: Pointer[UInt8, ImmutAnyOrigin], idx: Int) -> Scalar[dtype]:
+@inline(.always)
+def value_at[dtype: DType](data: ImmPointer[UInt8, _], idx: Int) -> Scalar[dtype]:
     """Fixed-width element `idx` of a view whose data is an array of `dtype`."""
     return data.unsafe_bitcast[Scalar[dtype]]().unsafe_offset(idx)[]

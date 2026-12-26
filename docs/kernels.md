@@ -46,10 +46,10 @@ The split pays off in four ways:
   vectors": ordinary buffers laid out the way DuckDB lays out its own. Every vector
   shape, NULL pattern and string length can be tested in milliseconds, with no database
   involved.
-- **Measuring speed.** Because the kernel can be timed alone, the cost of the plumbing
-  can be measured directly. In a SimHash extension built this way, a row took 43 ns
-  through DuckDB and 41 ns in the kernel alone. The boundary costs almost nothing, and
-  the kernel decides how fast the extension is.
+- **Measuring speed.** The kernel can be timed alone, apart from the plumbing. The
+  plumbing costs little: in a SimHash extension built this way, a whole query over
+  two-character strings took 6 ns per row, hashing included, and 15 ns per row over
+  strings of about 13 characters. The kernel decides how fast the extension is.
 - **Containing the unsafe code.** Raw pointer reads, where an out-of-bounds bug would
   live, sit in the kernel. That is where AddressSanitizer's attention goes, including
   tests with exact-size buffers that catch over-reads DuckDB's own memory layout would

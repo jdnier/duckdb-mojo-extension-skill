@@ -29,12 +29,20 @@ wheel=$1
 library=$2
 short=$3
 
-sha=$(curl -sfL "https://api.github.com/repos/duckdb/duckdb/commits/$short" \
-    | python -c "import json, sys; print(json.load(sys.stdin)['sha'])")
+download() {
+    curl -sfL "$@" && return
+    echo "error: could not download the DuckDB $library headers from GitHub." >&2
+    echo "Check the network and try again; GitHub also limits anonymous API" \
+        "requests to 60 an hour." >&2
+    exit 1
+}
+
+commit=$(download "https://api.github.com/repos/duckdb/duckdb/commits/$short")
+sha=$(printf '%s' "$commit" | python -c "import json, sys; print(json.load(sys.stdin)['sha'])")
 
 base="https://raw.githubusercontent.com/duckdb/duckdb/$sha/src/include"
 for f in duckdb_v2.h duckdb_extension_v2.h; do
-    curl -sfL -o "$capi_dir/$f" "$base/$f"
+    download -o "$capi_dir/$f" "$base/$f"
 done
 if ! grep -q 'duckdb_ext_api_v2' "$capi_dir/duckdb_extension_v2.h"; then
     echo "error: $capi_dir/duckdb_extension_v2.h has no duckdb_ext_api_v2 table;" \
@@ -52,4 +60,4 @@ cat > "$capi_dir/SOURCE.md" <<EOF
 
 Bump together with the duckdb pin, then regenerate capi_v2.mojo and rerun every test.
 EOF
-echo "vendored headers for duckdb $wheel ($library, commit $sha) into $capi_dir"
+echo "vendored headers for duckdb $wheel ($library, commit $sha)"

@@ -25,7 +25,7 @@ valid for the callback. Reading a DICTIONARY view may flatten its child in place
 that is DuckDB's documented side effect, not a problem.
 
 DuckDB picks the shape; `vector_type(x)` in SQL reports the one a function receives,
-so a test that claims a shape should assert it. Measured on 2.0.0 (VARCHAR, in the
+so a test that claims a shape should assert it. Measured on 2.0.0 (VARCHAR, in
 a SimHash extension built with this skill):
 
 | source | shape the function receives |

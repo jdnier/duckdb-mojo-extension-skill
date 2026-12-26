@@ -27,17 +27,8 @@ def add_pointer(mut entries: List[UInt8], text: String):
         entries.append(UInt8((addr >> (8 * i)) & 0xFF))
 
 
-def imm[T: AnyType](p: Pointer[T, _]) -> Pointer[T, ImmutAnyOrigin]:
-    """Kernels take AnyOrigin pointers, as DuckDB's raw pointers are."""
-    return p.unsafe_mut_cast[False]().unsafe_origin_cast[ImmutAnyOrigin]()
-
-
-def mut_ptr[T: AnyType](p: Pointer[mut=True, T, _]) -> Pointer[T, MutAnyOrigin]:
-    return p.unsafe_origin_cast[MutAnyOrigin]()
-
-
-def optional[T: AnyType](values: List[T]) -> OptionalPointer[T, ImmutAnyOrigin]:
+def optional[T: AnyType, o: ImmOrigin, //](ref[o] values: List[T]) -> Optional[ImmPointer[T, o]]:
     """An empty list stands for NULL: DuckDB's "all valid" / "identity selection"."""
     if len(values) == 0:
         return None
-    return imm(values.unsafe_ptr())
+    return values.unsafe_ptr().unsafe_origin_cast[o]()

@@ -32,19 +32,27 @@ if printf '%s' "$name" | grep -q '[^a-z0-9_]'; then
     exit 2
 fi
 
-mkdir -p "$project"
-cd "$project"
-
-# Refuse to overwrite: list every destination first.
+# Every file to create, relative to the project.
 dests=$(cd "$skill/assets/template" && find . -type f ! -path '*/__pycache__/*' | sed "s/__EXT__/$name/g")
 dests="$dests
+./duckdb_ext/capi_v2.mojo
 ./scripts/gen_capi_v2.py
 ./scripts/build_ext.sh
 ./scripts/run_mojo_tests.sh
 ./scripts/run_pytest_sanitized.sh"
+
+# An extension named like a template module would need two files at one path.
+twice=$(printf '%s\n' "$dests" | sort | uniq -d)
+if [ -n "$twice" ]; then
+    echo "error: the template already has a file for the name '$name':" $twice >&2
+    echo "choose another extension name" >&2
+    exit 2
+fi
+
+# Refuse to overwrite.
 clash=0
 for d in $dests; do
-    if [ -e "$d" ]; then
+    if [ -e "$project/$d" ]; then
         echo "error: $d already exists" >&2
         clash=1
     fi
@@ -54,18 +62,26 @@ if [ $clash -ne 0 ]; then
     exit 1
 fi
 
+# Build everything in a staging directory and copy it into the project at the end, so
+# a failed download leaves the project as it was and the command can be run again.
+stage=$(mktemp -d)
+trap 'rm -rf "$stage"' EXIT
 (cd "$skill/assets/template" && find . -type f ! -path '*/__pycache__/*') | while read -r src; do
-    dest=$(printf '%s' "$src" | sed "s/__EXT__/$name/g")
+    dest=$stage/$(printf '%s' "$src" | sed "s/__EXT__/$name/g")
     mkdir -p "$(dirname "$dest")"
     sed "s/__EXT__/$name/g" "$skill/assets/template/$src" > "$dest"
 done
-mkdir -p scripts
-cp "$skill/scripts/gen_capi_v2.py" "$skill/scripts/build_ext.sh" "$skill/scripts/run_mojo_tests.sh" \
-    "$skill/scripts/run_pytest_sanitized.sh" scripts/
+mkdir -p "$stage/scripts"
+for f in gen_capi_v2.py build_ext.sh run_mojo_tests.sh run_pytest_sanitized.sh; do
+    cp "$skill/scripts/$f" "$stage/scripts/"
+done
+sh "$skill/scripts/fetch_duckdb_headers.sh" "$stage/duckdb_ext/capi"
+python "$stage/scripts/gen_capi_v2.py" --capi-dir "$stage/duckdb_ext/capi" \
+    --used "$stage/duckdb_ext/capi_used.txt" > "$stage/duckdb_ext/capi_v2.mojo"
 
-sh "$skill/scripts/fetch_duckdb_headers.sh" duckdb_ext/capi
-python scripts/gen_capi_v2.py --capi-dir duckdb_ext/capi --used duckdb_ext/capi_used.txt \
-    > duckdb_ext/capi_v2.mojo
+mkdir -p "$project"
+cp -R "$stage/." "$project/"
+cd "$project"
 
 cat <<EOM
 scaffolded extension '$name' in $(pwd)

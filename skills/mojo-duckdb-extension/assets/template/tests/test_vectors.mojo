@@ -3,7 +3,7 @@
 from std.testing import assert_equal, assert_false, assert_true, TestSuite
 
 from duckdb_ext.vectors import is_valid, row_index, string_at, value_at
-from tests.fake_vectors import add_inline, add_pointer, imm, optional
+from tests.fake_vectors import add_inline, add_pointer, optional
 
 
 def test_row_index_without_selection_is_identity() raises:
@@ -32,21 +32,21 @@ def test_string_inline_up_to_12_bytes() raises:
     var entries = List[UInt8]()
     add_inline(entries, "")
     add_inline(entries, "abcdefghijkl")
-    assert_equal(len(string_at(imm(entries.unsafe_ptr()), 0)), 0)
-    assert_equal(String(unsafe_from_utf8=string_at(imm(entries.unsafe_ptr()), 1)), "abcdefghijkl")
+    assert_equal(len(string_at(entries.unsafe_ptr(), 0)), 0)
+    assert_equal(String(unsafe_from_utf8=string_at(entries.unsafe_ptr(), 1)), "abcdefghijkl")
 
 
 def test_string_pointer_form_from_13_bytes() raises:
     var text = String("abcdefghijklm")
     var entries = List[UInt8]()
     add_pointer(entries, text)
-    assert_equal(String(unsafe_from_utf8=string_at(imm(entries.unsafe_ptr()), 0)), text)
+    assert_equal(String(unsafe_from_utf8=string_at(entries.unsafe_ptr(), 0)), text)
     _ = text^  # the entry points into text's buffer
 
 
 def test_fixed_width_values() raises:
     var values: List[Int64] = [7, -3, 1 << 40]
-    var data = imm(values.unsafe_ptr()).unsafe_bitcast[UInt8]()
+    var data = values.unsafe_ptr().unsafe_bitcast[UInt8]()
     assert_equal(value_at[DType.int64](data, 1), -3)
     assert_equal(value_at[DType.int64](data, 2), 1 << 40)
 

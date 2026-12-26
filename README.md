@@ -7,8 +7,9 @@ You describe a function (say, a slow Python UDF you want to replace), and the ag
 scaffolds a working extension, adds your function test-first, and builds a
 `.duckdb_extension` file that DuckDB loads with `LOAD`. DuckDB then calls your Mojo code
 directly, on all of its worker threads, and the code reads DuckDB's column vectors in
-place. In a SimHash extension built this way, the call through DuckDB cost 43 ns per
-row against 41 ns for the Mojo function alone: the boundary is close to free.
+place. The boundary is cheap: in a SimHash extension built this way (a separate project,
+not published), a query over a million two-character strings took 6 ns per row on one
+thread of an M1 Max, the hashing included.
 
 The skill is `skills/mojo-duckdb-extension/`. `SKILL.md` is what an agent reads, and
 `references/` holds the details it loads when needed. The scripts and template work
@@ -17,7 +18,7 @@ without an agent too.
 ## How it creates an extension
 
 A DuckDB 2.x extension is a shared library exporting `<name>_init_c_api_v2`. DuckDB calls
-that entry point with a table of about 620 C function pointers, and every call the
+that entry point with a table of about 640 C function pointers, and every call the
 extension makes into DuckDB goes through that table. Mojo can do all of this itself: it
 exports C entry points, calls C function pointers, and hands DuckDB a Mojo function as a
 callback. The skill sets it up in five parts:
@@ -88,7 +89,7 @@ implicitly convert ... thin").
 
 **Process-wide state goes in a named `_Global` slot.** DuckDB passes the API table to
 the entry point once, at `LOAD`, and frees it when `LOAD` returns. The exec callbacks
-run later, on DuckDB's worker threads, and need those addresses. Mojo 1.2 has no
+run later, on DuckDB's worker threads, and need those addresses. Mojo 1.3 has no
 module-level variables ("global variables are not supported"), so the entry point
 copies the addresses into `std.ffi._Global[name, init]`, a slot the Mojo runtime owns
 and finds by name. Two consequences:
@@ -99,25 +100,25 @@ and finds by name. Two consequences:
   concurrently from every thread. `_Global` is private standard-library API (the
   underscore), so a Mojo release could change it.
 
-**Pointers handed to C carry an `AnyOrigin`.** A Mojo pointer's *origin* tells the
+**A pointer to a local names the local's origin.** A Mojo pointer's *origin* tells the
 compiler which variable it points into, so the compiler knows how long that variable
-must stay alive. An *untracked* origin says the pointer is tied to nothing, and the
-compiler may then end a local variable's life at its last tracked use, before the C
+must stay alive. The template passes `Pointer(to=x)` and writes `origin_of(x)` into the C
+function's type, which keeps `x` alive until the call returns; a pointer to the wrong
+local does not compile. An *untracked* origin says the pointer is tied to nothing, and
+the compiler may then end a local variable's life at its last tracked use, before the C
 call that reads it through the pointer, and reuse its stack slot for something else.
-DuckDB then reads whatever is in the slot by then. It doesn't crash; it gets wrong
-data, such as a function registered under the name of a different string.
-`MutAnyOrigin` and `ImmutAnyOrigin` say the pointer may refer to anything, which keeps
-every local alive across the call. The template passes every pointer to a local
-through one helper, `to_c(x)`. Struct fields cannot have an AnyOrigin type, so stored pointers use
-an untracked origin and are converted when passed to C. General Mojo style advice
-(including the `mojo-syntax` skill's) is to narrow AnyOrigins wherever possible. At the
-C boundary, don't.
+DuckDB reads whatever is in the slot by then. It may not crash; it gets wrong data, such
+as a function registered under the name of a different string. Untracked origins are
+right only for memory that DuckDB owns. (Older Mojo code uses `MutAnyOrigin` here. It
+keeps locals alive too, but switches off the compiler's checks, and Modular plans to
+remove it.)
 
 ## Testing guards
 
 | guard | what it catches |
 |---|---|
 | Kernel tests over fake vectors: flat, selection vectors, constants, more than 64 rows, inline and pointer-form strings | logic errors; reading validity by row instead of through the selection |
+| A test that passes two locals to a C function | a pointer that does not keep its variable alive, including after a Mojo upgrade |
 | Tests of the generated bindings | offsets stale after a DuckDB bump; struct layouts that don't match the header |
 | SQL tests through each vector shape. DuckDB picks the shape, so each test asserts with `vector_type()` the shape it claims | a kernel that ignores the selection vector; a test that never reaches the shape it was written for |
 | A million rows scanned from a stored table | errors that show only across chunks, validity words or DuckDB's threads |
@@ -135,17 +136,18 @@ task still catches one.
 
 - macOS on Apple silicon. The Linux build is not done yet; the sanitizer scripts are
   macOS-specific.
-- Mojo 1.2 and [pixi](https://pixi.sh). The sanitizer runtimes come from conda-forge's
+- Mojo 1.3 and [pixi](https://pixi.sh). The sanitizer runtimes come from conda-forge's
   `compiler-rt`.
 - For an agent, Modular's `mojo-syntax` skill. The template and scripts work without
   it, but your kernels are new Mojo code, and models write outdated Mojo from memory:
   old imports, removed keywords, renamed pointer types. `mojo-syntax` corrects that.
-  It targets the newest Mojo, and this skill Mojo 1.2. Where they disagree, this
+  It targets the newest Mojo, and this skill Mojo 1.3. Where they disagree, this
   skill's template and `references/ffi-rules.md` win, and compiling settles it.
-- DuckDB 2.0.0, pinned exactly. DuckDB's V2 C API has no stable surface yet, so an
+- DuckDB 2.0.1, pinned exactly. DuckDB's V2 C API has no stable surface yet, so an
   extension loads only into the DuckDB release it was built for: rebuild after every
-  DuckDB upgrade, patch releases included. The 1.x extension API is different; this
-  skill does not cover it.
+  DuckDB upgrade, patch releases included. DuckDB's older v1 C API is stable and avoids
+  this, but this skill does not cover it; `SKILL.md`, "Rebuilding for each DuckDB
+  release", compares the two.
 - Verified: scalar functions with VARCHAR or fixed-width input and fixed-width output,
   every vector shape, NULLs, all threads, errors reported to SQL, and FSST inputs.
   Not verified yet: string results, several parameters, table functions, aggregates
@@ -156,17 +158,26 @@ task still catches one.
 
 ## Install
 
-1. Install Modular's [Mojo skills](https://mojolang.org/docs/tools/skills/), which
-   include `mojo-syntax`.
-2. Install this one:
+Install Modular's [Mojo skills](https://mojolang.org/docs/tools/skills/), which include
+`mojo-syntax`, then this one (`npx` comes with [Node.js](https://nodejs.org)):
 
-   ```sh
-   git clone https://github.com/jdnier/duckdb-mojo-extension-skill
-   ln -s "$PWD/duckdb-mojo-extension-skill/skills/mojo-duckdb-extension" ~/.claude/skills/
-   ```
+```sh
+npx skills add modular/skills -g
+npx skills add jdnier/duckdb-mojo-extension-skill -g
+```
 
-   The second line is for Claude Code; for another agent, link the directory wherever
-   it loads skills from.
+`-g` installs for all your projects, into `~/.agents/skills`, the directory agents share.
+Claude Code reads only its own directory, so select it when the installer asks which
+agents to install for, and it adds the link. `npx skills update -g` fetches newer
+versions later.
+
+To work from a clone instead:
+
+```sh
+git clone https://github.com/jdnier/duckdb-mojo-extension-skill
+mkdir -p ~/.agents/skills
+ln -s "$PWD/duckdb-mojo-extension-skill/skills/mojo-duckdb-extension" ~/.agents/skills/
+```
 
 ## Use
 
@@ -185,6 +196,14 @@ pixi run lint
 in `SKILL.md`, scaffolds it, and runs its `check` task. It then plants the two bugs from
 `SKILL.md`'s negative controls and expects the ASan and TSan tasks to fail. It takes
 about a minute, plus the first install of Mojo and DuckDB into that project.
+`pixi run pytest tests/test_scripts.py` runs only the fast tests of the shell scripts.
+
+## Related
+
+[duckdb.mojo](https://github.com/sbrunk/duckdb.mojo) is a Mojo library for DuckDB:
+queries, UDFs and extensions, also on the V2 C API. Use it for a maintained dependency
+with a higher-level API; use this skill for a small extension whose boundary code lives
+in your project and is tested there.
 
 ## Third-party code
 

@@ -8,7 +8,7 @@ vectors built in a List (tests/test_word_count.mojo).
 from duckdb_ext.vectors import is_valid, row_index, string_at
 
 
-@always_inline
+@inline(.always)
 def is_space(b: UInt8) -> Bool:
     """ASCII whitespace, as Python's bytes.split() sees it."""
     return b == 0x20 or (b >= 0x09 and b <= 0x0D)
@@ -28,12 +28,12 @@ def count_words(text: Span[UInt8, _]) -> Int64:
 
 
 def word_count_vector(
-    data: Pointer[UInt8, ImmutAnyOrigin],
-    validity: OptionalPointer[UInt64, ImmutAnyOrigin],
-    sel: OptionalPointer[UInt32, ImmutAnyOrigin],
+    data: ImmPointer[UInt8, _],
+    validity: Optional[ImmPointer[UInt64, _]],
+    sel: Optional[ImmPointer[UInt32, _]],
     count: Int,
-    results: Pointer[Int64, MutAnyOrigin],
-    results_validity: Pointer[UInt64, MutAnyOrigin],
+    results: MutPointer[Int64, _],
+    results_validity: MutPointer[UInt64, _],
 ):
     """Count words in each of `count` rows; NULL in, NULL out.
 

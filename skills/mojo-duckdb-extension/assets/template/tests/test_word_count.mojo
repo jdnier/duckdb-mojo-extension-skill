@@ -3,19 +3,21 @@
 from std.testing import assert_equal, TestSuite
 
 from duckdb_ext.word_count import count_words, word_count_vector
-from tests.fake_vectors import add_inline, add_pointer, imm, mut_ptr, optional
+from tests.fake_vectors import add_inline, add_pointer, optional
 
 
-def run(entries: List[UInt8], validity: List[UInt64], sel: List[UInt32], count: Int) -> Tuple[List[Int64], List[UInt64]]:
+def run(
+    entries: List[UInt8], validity: List[UInt64], sel: List[UInt32], count: Int
+) -> Tuple[List[Int64], List[UInt64]]:
     var results = List[Int64](length=count, fill=-1)
     var results_validity = List[UInt64](length=(count + 63) // 64, fill=0)
     word_count_vector(
-        imm(entries.unsafe_ptr()),
+        entries.unsafe_ptr(),
         optional(validity),
         optional(sel),
         count,
-        mut_ptr(results.unsafe_ptr()),
-        mut_ptr(results_validity.unsafe_ptr()),
+        results.unsafe_ptr(),
+        results_validity.unsafe_ptr(),
     )
     return (results^, results_validity^)
 

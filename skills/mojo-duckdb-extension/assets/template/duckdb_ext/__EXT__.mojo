@@ -36,8 +36,8 @@ def word_count_exec(info: Handle, context: Handle, err: ErrOut) abi("C"):
         var result = api[].result(info)
         word_count_vector(
             view.data_ptr(),
-            view.validity_ptr(),
-            view.sel_ptr(),
+            view.validity,
+            view.sel,
             count,
             api[].data_mut(result).unsafe_bitcast[Int64](),
             api[].validity_mut(result),
@@ -47,7 +47,7 @@ def word_count_exec(info: Handle, context: Handle, err: ErrOut) abi("C"):
 
 
 @export
-def __EXT___init_c_api_v2(input: Pointer[ExtInput, MutUntrackedOrigin]) abi("C"):
+def __EXT___init_c_api_v2(input: Pointer[ExtInput, MutUnsafeUntrackedOrigin]) abi("C"):
     var api = init_api(input)
     if not api:
         return

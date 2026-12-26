@@ -71,9 +71,10 @@ FOOTER_COMMIT=20bad04ce694ea3f4052efb51c1a177dc9891bfd
 FOOTER_SHA256=4613b2b5b284a2820927508375078cd433f6ed6c7a2ad832dbc6278d35ae21fa
 FOOTER_SCRIPT=build/append_extension_metadata.py
 if [ ! -f "$FOOTER_SCRIPT" ]; then
-    curl -fsSL -o "$FOOTER_SCRIPT.tmp" \
+    # $$ keeps builds running side by side out of each other's partial download.
+    curl -fsSL -o "$FOOTER_SCRIPT.$$" \
         "https://raw.githubusercontent.com/duckdb/extension-ci-tools/$FOOTER_COMMIT/scripts/append_extension_metadata.py"
-    mv "$FOOTER_SCRIPT.tmp" "$FOOTER_SCRIPT"
+    mv "$FOOTER_SCRIPT.$$" "$FOOTER_SCRIPT"
 fi
 python -c "
 import hashlib, sys
